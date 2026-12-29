@@ -99,4 +99,45 @@ describe("terraslab WASM TerrainEngine", () => {
     expect(engine.sampleElevationLatLon(0, 0)).toBeCloseTo(1500, 0);
     expect(engine.sampleElevationLatLon(89.5, 0)).toBeLessThan(0);
   });
+
+  it("folds polar coordinates, builds EW-open ribbon cutaways, and synthesizes per-tile meshes", () => {
+    const w = 8;
+    const h = 4;
+    const meters = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        meters[y * w + x] = x < 4 ? -4500 : 3500;
+      }
+    }
+    engine.ingestFloat32Meters(w, h, meters);
+
+    // Crossing North Pole reflects latitude and shifts longitude by +0.5
+    expect(engine.sampleElevationUV(0.15, -0.5)).toBeCloseTo(3500, 1);
+
+    const ribbonCrust = engine.buildCrustSkirtsEx(-1, 2, 0, 1, 12, 4, 0.001, -12000, 360, 180, false, false);
+    expect(ribbonCrust.vertexCount).toBe(2 * 12 * 6);
+
+    const ribbonWater = engine.buildWaterWallsEx(-1, 2, 0, 1, 12, 4, 0.001, 0, 360, 180, false);
+    expect(ribbonWater.vertexCount).toBeGreaterThan(0);
+    expect(ribbonWater.vertexCount).toBeLessThanOrEqual(2 * 12 * 6);
+
+    const tilePx = 16;
+    const rgba = new Uint8ClampedArray(tilePx * tilePx * 4);
+    for (let y = 0; y < tilePx; y++) {
+      for (let x = 0; x < tilePx; x++) {
+        rgba.set(encodeTerrarium(1200 + x * 90), (y * tilePx + x) * 4);
+      }
+    }
+    const tileElev = engine.decodeTerrariumTile(tilePx, rgba);
+    expect(tileElev[0]).toBeCloseTo(1200, 0);
+    expect(tileElev[15]).toBeCloseTo(1200 + 15 * 90, 0);
+
+    const meshRes = 8;
+    const expectedVerts = (meshRes + 1) * (meshRes + 1) + 4 * (meshRes + 1);
+    const tileMesh = engine.buildTileMeshFromElev(tileElev, tilePx, 5, 24, 13, meshRes, 360, 180);
+    expect(tileMesh.vertexCount).toBe(expectedVerts);
+    expect(tileMesh.skirts[0]).toBe(0);
+    expect(tileMesh.skirts[expectedVerts - 1]).toBe(1);
+    expect(tileMesh.grads[2 * 4]).toBeGreaterThan(0);
+  });
 });

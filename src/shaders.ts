@@ -5,8 +5,16 @@ const DEM_BILINEAR_GLSL = /* glsl */ `
 uniform sampler2D uDemTex;
 uniform vec2 uDemSize;
 
+vec2 foldGeoUV(vec2 rawUv) {
+  float p = rawUv.y - 2.0 * floor(rawUv.y * 0.5);
+  if (p <= 1.0) {
+    return vec2(fract(rawUv.x), clamp(p, 0.0, 1.0));
+  }
+  return vec2(fract(rawUv.x + 0.5), clamp(2.0 - p, 0.0, 1.0));
+}
+
 float sampleDemMeters(vec2 uv) {
-  vec2 wrapped = vec2(fract(uv.x), clamp(uv.y, 0.0, 1.0));
+  vec2 wrapped = foldGeoUV(uv);
   vec2 f = wrapped * uDemSize - 0.5;
   vec2 base = floor(f);
   vec2 frac = fract(f);
@@ -133,10 +141,19 @@ void main() {
   float laplacian = ((hL + hR + hU + hD) * 0.25 - hC);
   float ao = clamp(1.0 - laplacian * 0.00032, 0.62, 1.16);
 
-  vec2 texUv = vec2(vGeoUv.x, 1.0 - vGeoUv.y);
+  vec2 rawTexUv = vec2(vGeoUv.x, 1.0 - vGeoUv.y);
+  vec2 folded = foldGeoUV(vGeoUv);
+  vec2 texUv = vec2(folded.x, 1.0 - folded.y);
+  float pBand = vGeoUv.y - 2.0 * floor(vGeoUv.y * 0.5);
+  float ySign = pBand <= 1.0 ? 1.0 : -1.0;
+  vec2 dUvDx = dFdx(rawTexUv);
+  vec2 dUvDy = dFdy(rawTexUv);
+  vec2 gradX = vec2(dUvDx.x, dUvDx.y * ySign);
+  vec2 gradY = vec2(dUvDy.x, dUvDy.y * ySign);
+
   vec3 hypso = hypsometricColor(hC, uSeaLevelM);
-  vec3 satCol = uHasSatTex > 0.5 ? texture(uSatTex, texUv).rgb : hypso;
-  vec3 bathyCol = uHasBathyTex > 0.5 ? texture(uBathyTex, texUv).rgb : hypso;
+  vec3 satCol = uHasSatTex > 0.5 ? textureGrad(uSatTex, texUv, gradX, gradY).rgb : hypso;
+  vec3 bathyCol = uHasBathyTex > 0.5 ? textureGrad(uBathyTex, texUv, gradX, gradY).rgb : hypso;
 
   float landMask = smoothstep(uSeaLevelM - 35.0, uSeaLevelM + 25.0, hC);
 
@@ -479,6 +496,158 @@ void main() {
     vec3 contourColor = vElevM >= uSeaLevelM ? vec3(0.95, 0.89, 0.72) : vec3(0.38, 0.82, 0.98);
     col = mix(col, contourColor, cLine * 0.28);
   }
+
+  fragColor = vec4(col, 1.0);
+}
+`;
+
+export const DETAIL_TILE_VERTEX_SHADER = /* glsl */ `
+precision highp float;
+precision highp int;
+
+${DEM_BILINEAR_GLSL}
+
+attribute vec2 aGeoUv;
+attribute float aElevM;
+attribute vec2 aGradXZ;
+attribute float aSkirt;
+
+uniform vec2 uPlaneSize;
+uniform float uHeightScale;
+uniform vec2 uDetailCenter;
+uniform vec2 uDetailHalfSpan;
+uniform vec2 uTileWrapOffset;
+uniform float uPolarFlip;
+uniform float uTileLift;
+
+out vec2 vPatchUv;
+out float vElevM;
+out vec2 vGradXZ;
+out vec3 vWorldPos;
+
+void main() {
+  float rawU = aGeoUv.x + uTileWrapOffset.x;
+  float rawV = uPolarFlip > 0.5 ? (uTileWrapOffset.y - aGeoUv.y) : (aGeoUv.y + uTileWrapOffset.y);
+
+  float worldX = (rawU - 0.5) * uPlaneSize.x;
+  float worldZ = (rawV - 0.5) * uPlaneSize.y;
+
+  float baseElevM = sampleDemMeters(vec2(rawU, rawV));
+  vec2 texel = 1.0 / uDemSize;
+  float dxBase = 2.0 * texel.x * uPlaneSize.x;
+  float dzBase = 2.0 * texel.y * uPlaneSize.y;
+  float bL = sampleDemMeters(vec2(rawU - texel.x, rawV));
+  float bR = sampleDemMeters(vec2(rawU + texel.x, rawV));
+  float bU = sampleDemMeters(vec2(rawU, rawV - texel.y));
+  float bD = sampleDemMeters(vec2(rawU, rawV + texel.y));
+  vec2 baseGrad = vec2((bR - bL) / dxBase, (bD - bU) / dzBase);
+
+  vec2 tileGrad = uPolarFlip > 0.5 ? vec2(aGradXZ.x, -aGradXZ.y) : aGradXZ;
+
+  vec2 normDist = abs(vec2(worldX, worldZ) - uDetailCenter) / max(uDetailHalfSpan, vec2(0.001));
+  float edgeMetric = max(normDist.x, normDist.y);
+  float blend = 1.0 - smoothstep(0.84, 1.0, edgeMetric);
+
+  float elevM = mix(baseElevM, aElevM, blend);
+  float skirtDrop = aSkirt * (0.035 + 160.0 * uHeightScale) * max(blend, 0.25);
+  float y = elevM * uHeightScale + uTileLift * blend - skirtDrop;
+
+  vPatchUv = uv;
+  vElevM = elevM;
+  vGradXZ = mix(baseGrad, tileGrad, blend);
+
+  vec4 wp = modelMatrix * vec4(worldX, y, worldZ, 1.0);
+  vWorldPos = wp.xyz;
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+export const DETAIL_TILE_FRAGMENT_SHADER = /* glsl */ `
+precision highp float;
+
+${HYPSOMETRIC_RAMP_GLSL}
+
+uniform sampler2D uDetailSatTex;
+uniform float uFlipSatY;
+uniform float uHeightScale;
+uniform float uSeaLevelM;
+uniform int uShadingMode;
+uniform float uShowContours;
+uniform float uWaterEnabled;
+uniform float uWaterOpacity;
+uniform vec3 uSunDir;
+uniform vec2 uCropWorldMin;
+uniform vec2 uCropWorldMax;
+uniform float uUseCropClip;
+
+in vec2 vPatchUv;
+in float vElevM;
+in vec2 vGradXZ;
+in vec3 vWorldPos;
+
+out vec4 fragColor;
+
+void main() {
+  if (uUseCropClip > 0.5) {
+    if (
+      vWorldPos.x < uCropWorldMin.x || vWorldPos.x > uCropWorldMax.x ||
+      vWorldPos.z < uCropWorldMin.y || vWorldPos.z > uCropWorldMax.y
+    ) {
+      discard;
+    }
+  }
+
+  vec3 N = normalize(vec3(-vGradXZ.x * uHeightScale, 1.0, -vGradXZ.y * uHeightScale));
+  vec3 L = normalize(uSunDir);
+  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 H = normalize(L + V);
+
+  vec2 satUv = uFlipSatY > 0.5 ? vec2(vPatchUv.x, 1.0 - vPatchUv.y) : vPatchUv;
+  vec3 satCol = texture(uDetailSatTex, satUv).rgb;
+  float landMask = smoothstep(uSeaLevelM - 25.0, uSeaLevelM + 20.0, vElevM);
+
+  vec3 albedo;
+  if (uShadingMode == 0) {
+    vec3 bathyCol = hypsometricColor(vElevM, uSeaLevelM);
+    float highSnow = smoothstep(5000.0, 7200.0, vElevM) * smoothstep(0.3, 0.85, N.y);
+    vec3 enhancedLand = mix(satCol * 1.06, vec3(0.96, 0.98, 1.0), highSnow * 0.35);
+    albedo = mix(mix(satCol, bathyCol, 0.52), enhancedLand, landMask);
+  } else if (uShadingMode == 1) {
+    albedo = hypsometricColor(vElevM, uSeaLevelM);
+  } else {
+    vec3 landClay = mix(vec3(0.76, 0.73, 0.67), vec3(0.95, 0.94, 0.92), clamp((vElevM - uSeaLevelM) / 7000.0, 0.0, 1.0));
+    vec3 seaClay = mix(vec3(0.45, 0.54, 0.60), vec3(0.18, 0.24, 0.31), clamp((uSeaLevelM - vElevM) / 9000.0, 0.0, 1.0));
+    albedo = mix(seaClay, landClay, landMask);
+  }
+
+  float ndl = max(dot(N, L), 0.0);
+  float wrapDiff = max((dot(N, L) + 0.25) / 1.25, 0.0);
+  vec3 hemi = mix(vec3(0.11, 0.14, 0.19), vec3(0.42, 0.54, 0.68), N.y * 0.5 + 0.5) * 0.42;
+  float specPower = mix(18.0, 42.0, smoothstep(4500.0, 7500.0, vElevM));
+  float spec = pow(max(dot(N, H), 0.0), specPower) * mix(0.08, 0.22, landMask);
+  float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.14 * max(N.y, 0.0);
+
+  vec3 col = albedo * (hemi + vec3(1.06, 1.02, 0.95) * (ndl * 0.74 + wrapDiff * 0.26));
+  col += vec3(0.95, 0.97, 1.0) * spec + vec3(0.55, 0.75, 0.92) * rim;
+
+  if (uWaterEnabled > 0.5 && vElevM < uSeaLevelM) {
+    float depthM = uSeaLevelM - vElevM;
+    float absorb = 1.0 - exp(-depthM * 0.00018 * (0.4 + uWaterOpacity));
+    col = mix(col, vec3(0.03, 0.16, 0.30), absorb * 0.48 * uWaterOpacity);
+  }
+
+  if (uShowContours > 0.5) {
+    float stepM = 500.0;
+    float cFrac = abs(fract((vElevM - uSeaLevelM) / stepM + 0.5) - 0.5);
+    float cDeriv = max(fwidth((vElevM - uSeaLevelM) / stepM), 0.001);
+    float cLine = 1.0 - smoothstep(0.0, cDeriv * 1.35, cFrac);
+    vec3 contourColor = vElevM >= uSeaLevelM ? vec3(0.95, 0.89, 0.72) : vec3(0.38, 0.82, 0.98);
+    col = mix(col, contourColor, cLine * 0.28);
+  }
+
+  float dist = length(cameraPosition - vWorldPos);
+  float fog = smoothstep(320.0, 950.0, dist) * 0.38;
+  col = mix(col, vec3(0.035, 0.055, 0.085), fog);
 
   fragColor = vec4(col, 1.0);
 }

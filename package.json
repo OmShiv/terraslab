@@ -1,6 +1,6 @@
 {
   "name": "terraslab",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Rust WebAssembly + WebGL2 engine for 3D planetary and regional topography slabs, bathymetry, translucent ocean cutaway volumes, and cross-section elevation profiles.",
   "type": "module",
   "license": "MIT",

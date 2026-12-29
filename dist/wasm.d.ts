@@ -13,9 +13,13 @@ export interface WasmExports {
     sample_slope_deg(u: number, v: number): number;
     extract_profile(u0: number, v0: number, u1: number, v1: number, samples: number, outElevPtr: number, outStatsPtr: number): void;
     extract_band_envelope(u0: number, u1: number, v0: number, v1: number, samples: number, outMaxPtr: number, outMinPtr: number, outStatsPtr: number): void;
+    build_crust_skirts_ex(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, baseElevM: number, planeW: number, planeD: number, emitEwWalls: number, emitBottom: number, outPosPtr: number, outNormPtr: number, outElevPtr: number): number;
     build_crust_skirts(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, baseElevM: number, planeW: number, planeD: number, outPosPtr: number, outNormPtr: number, outElevPtr: number): number;
+    build_water_walls_ex(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, seaLevelM: number, planeW: number, planeD: number, emitEwWalls: number, outPosPtr: number, outNormPtr: number, outDepthPtr: number): number;
     build_water_walls(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, seaLevelM: number, planeW: number, planeD: number, outPosPtr: number, outNormPtr: number, outDepthPtr: number): number;
     build_detail_patch(rgbaPtr: number, imgW: number, imgH: number, z: number, tx0: number, ty0: number, tilesX: number, tilesY: number, uMin: number, uMax: number, vMin: number, vMax: number, meshX: number, meshZ: number, planeW: number, planeD: number, heightScale: number, outPosPtr: number, outNormPtr: number, outUvPtr: number, outElevPtr: number): number;
+    decode_terrarium_tile(rgbaPtr: number, tilePx: number, outElevPtr: number): void;
+    build_tile_mesh_from_elev(elevPtr: number, tilePx: number, z: number, tx: number, ty: number, meshRes: number, planeW: number, planeD: number, outGeoUvPtr: number, outPatchUvPtr: number, outElevPtr: number, outGradPtr: number, outSkirtPtr: number): number;
 }
 export type WasmSource = string | URL | Response | ArrayBuffer | ArrayBufferView;
 export interface ProfileResult {
@@ -44,6 +48,14 @@ export interface DetailPatchBuffers {
     normals: Float32Array;
     uvs: Float32Array;
     elevations: Float32Array;
+    vertexCount: number;
+}
+export interface TileMeshBuffers {
+    geoUvs: Float32Array;
+    patchUvs: Float32Array;
+    elevs: Float32Array;
+    grads: Float32Array;
+    skirts: Float32Array;
     vertexCount: number;
 }
 export interface CropUVBounds {
@@ -85,8 +97,17 @@ export declare class TerrainEngine {
     sampleSlopeDeg(u: number, v: number): number;
     extractProfile(u0: number, v0: number, u1: number, v1: number, samples?: number): ProfileResult;
     extractBandEnvelope(u0: number, u1: number, v0: number, v1: number, samples?: number): BandEnvelopeResult;
+    buildCrustSkirtsEx(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, baseElevM: number, planeW: number, planeD: number, emitEwWalls: boolean, emitBottom: boolean): GeometryBuffers;
     buildCrustSkirts(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, baseElevM: number, planeW: number, planeD: number): GeometryBuffers;
+    buildWaterWallsEx(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, seaLevelM: number, planeW: number, planeD: number, emitEwWalls: boolean): GeometryBuffers;
     buildWaterWalls(u0: number, u1: number, v0: number, v1: number, segsX: number, segsZ: number, heightScale: number, seaLevelM: number, planeW: number, planeD: number): GeometryBuffers;
     buildDetailPatch(rgba: Uint8ClampedArray | Uint8Array, imgW: number, imgH: number, z: number, tx0: number, ty0: number, tilesX: number, tilesY: number, uMin: number, uMax: number, vMin: number, vMax: number, meshX: number, meshZ: number, planeW: number, planeD: number, heightScale: number): DetailPatchBuffers;
+    /** Decodes a single Terrarium RGBA tile (`tilePx x tilePx`) into clamped float32 meters. */
+    decodeTerrariumTile(tilePx: number, rgba: Uint8ClampedArray | Uint8Array): Float32Array;
+    /**
+     * Builds a height-scale-independent per-tile mesh (surface grid + 4-edge micro-skirt lip)
+     * from a decoded float32 meter elevation grid (`tilePx x tilePx`).
+     */
+    buildTileMeshFromElev(elev: Float32Array, tilePx: number, z: number, tx: number, ty: number, meshRes: number, planeW?: number, planeD?: number): TileMeshBuffers;
 }
 //# sourceMappingURL=wasm.d.ts.map

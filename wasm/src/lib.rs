@@ -240,12 +240,23 @@ pub extern "C" fn get_dem_max() -> f32 {
     with_dem(|d| d.map(|s| s.max_m).unwrap_or(8849.0))
 }
 
+/// Folds arbitrary unwrapped `(u, v)` coordinates across both the antimeridian
+/// (periodic East-West wrap) and the poles (spherical great-circle reflection).
+#[inline]
+pub(crate) fn fold_uv(u: f32, v: f32) -> (f32, f32) {
+    let p = v - 2.0 * (v * 0.5).floor();
+    if p <= 1.0 {
+        (u.rem_euclid(1.0), p.clamp(0.0, 1.0))
+    } else {
+        ((u + 0.5).rem_euclid(1.0), (2.0 - p).clamp(0.0, 1.0))
+    }
+}
+
 #[inline]
 fn sample_uv_inner(dem: &DemState, u: f32, v: f32) -> f32 {
     let w = dem.width as f32;
     let h = dem.height as f32;
-    let uu = u.rem_euclid(1.0);
-    let vv = v.clamp(0.0, 1.0);
+    let (uu, vv) = fold_uv(u, v);
 
     let fx = uu * w - 0.5;
     let fy = vv * h - 0.5;
@@ -466,10 +477,10 @@ fn push_vert(
     *vi += 1;
 }
 
-/// Generates the 4 solid geological cross-section cutaway walls + bottom plate for
-/// the active [u0..u1] x [v0..v1] slab. Returns exact vertex count written.
+/// Generates solid geological cross-section cutaway walls with optional East/West
+/// end caps and bottom lithosphere plate (omit EW caps for infinite E-W ribbon mode).
 #[no_mangle]
-pub extern "C" fn build_crust_skirts(
+pub extern "C" fn build_crust_skirts_ex(
     u0: f32,
     u1: f32,
     v0: f32,
@@ -480,11 +491,15 @@ pub extern "C" fn build_crust_skirts(
     base_elev_m: f32,
     plane_w: f32,
     plane_d: f32,
+    emit_ew_walls: u32,
+    emit_bottom: u32,
     out_pos_ptr: *mut f32,
     out_norm_ptr: *mut f32,
     out_elev_ptr: *mut f32,
 ) -> usize {
-    let max_verts = (2 * segs_x + 2 * segs_z + 1) * 6;
+    let ew_count = if emit_ew_walls != 0 { 2 * segs_z } else { 0 };
+    let bot_count = if emit_bottom != 0 { 1 } else { 0 };
+    let max_verts = (2 * segs_x + ew_count + bot_count) * 6;
     let pos = unsafe { std::slice::from_raw_parts_mut(out_pos_ptr, max_verts * 3) };
     let norm = unsafe { std::slice::from_raw_parts_mut(out_norm_ptr, max_verts * 3) };
     let elev_attr = unsafe { std::slice::from_raw_parts_mut(out_elev_ptr, max_verts) };
@@ -534,27 +549,68 @@ pub extern "C" fn build_crust_skirts(
 
         emit_wall(segs_x, (u0, v1), (u1, v1), 0.0, 1.0);
         emit_wall(segs_x, (u1, v0), (u0, v0), 0.0, -1.0);
-        emit_wall(segs_z, (u1, v1), (u1, v0), 1.0, 0.0);
-        emit_wall(segs_z, (u0, v0), (u0, v1), -1.0, 0.0);
+        if emit_ew_walls != 0 {
+            emit_wall(segs_z, (u1, v1), (u1, v0), 1.0, 0.0);
+            emit_wall(segs_z, (u0, v0), (u0, v1), -1.0, 0.0);
+        }
 
-        let (x0, z0) = uv_to_xz(u0, v0);
-        let (x1, z1) = uv_to_xz(u1, v1);
-        push_vert(pos, norm, elev_attr, &mut vi, x0, base_y, z0, 0.0, -1.0, 0.0, base_elev_m);
-        push_vert(pos, norm, elev_attr, &mut vi, x1, base_y, z0, 0.0, -1.0, 0.0, base_elev_m);
-        push_vert(pos, norm, elev_attr, &mut vi, x1, base_y, z1, 0.0, -1.0, 0.0, base_elev_m);
+        if emit_bottom != 0 {
+            let (x0, z0) = uv_to_xz(u0, v0);
+            let (x1, z1) = uv_to_xz(u1, v1);
+            push_vert(pos, norm, elev_attr, &mut vi, x0, base_y, z0, 0.0, -1.0, 0.0, base_elev_m);
+            push_vert(pos, norm, elev_attr, &mut vi, x1, base_y, z0, 0.0, -1.0, 0.0, base_elev_m);
+            push_vert(pos, norm, elev_attr, &mut vi, x1, base_y, z1, 0.0, -1.0, 0.0, base_elev_m);
 
-        push_vert(pos, norm, elev_attr, &mut vi, x0, base_y, z0, 0.0, -1.0, 0.0, base_elev_m);
-        push_vert(pos, norm, elev_attr, &mut vi, x1, base_y, z1, 0.0, -1.0, 0.0, base_elev_m);
-        push_vert(pos, norm, elev_attr, &mut vi, x0, base_y, z1, 0.0, -1.0, 0.0, base_elev_m);
+            push_vert(pos, norm, elev_attr, &mut vi, x0, base_y, z0, 0.0, -1.0, 0.0, base_elev_m);
+            push_vert(pos, norm, elev_attr, &mut vi, x1, base_y, z1, 0.0, -1.0, 0.0, base_elev_m);
+            push_vert(pos, norm, elev_attr, &mut vi, x0, base_y, z1, 0.0, -1.0, 0.0, base_elev_m);
+        }
 
         vi
     })
 }
 
-/// Generates vertical translucent ocean "aquarium glass" side-walls along the 4 edges
-/// wherever terrain elevation is below `sea_level_m`.
+/// Generates the 4 solid geological cross-section cutaway walls + bottom plate for
+/// the active [u0..u1] x [v0..v1] slab. Returns exact vertex count written.
 #[no_mangle]
-pub extern "C" fn build_water_walls(
+pub extern "C" fn build_crust_skirts(
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+    segs_x: usize,
+    segs_z: usize,
+    height_scale: f32,
+    base_elev_m: f32,
+    plane_w: f32,
+    plane_d: f32,
+    out_pos_ptr: *mut f32,
+    out_norm_ptr: *mut f32,
+    out_elev_ptr: *mut f32,
+) -> usize {
+    build_crust_skirts_ex(
+        u0,
+        u1,
+        v0,
+        v1,
+        segs_x,
+        segs_z,
+        height_scale,
+        base_elev_m,
+        plane_w,
+        plane_d,
+        1,
+        1,
+        out_pos_ptr,
+        out_norm_ptr,
+        out_elev_ptr,
+    )
+}
+
+/// Generates vertical translucent ocean "aquarium glass" side-walls with optional
+/// East/West end caps (omit EW caps for infinite E-W ribbon cutaway mode).
+#[no_mangle]
+pub extern "C" fn build_water_walls_ex(
     u0: f32,
     u1: f32,
     v0: f32,
@@ -565,11 +621,13 @@ pub extern "C" fn build_water_walls(
     sea_level_m: f32,
     plane_w: f32,
     plane_d: f32,
+    emit_ew_walls: u32,
     out_pos_ptr: *mut f32,
     out_norm_ptr: *mut f32,
     out_depth_ptr: *mut f32,
 ) -> usize {
-    let max_verts = (2 * segs_x + 2 * segs_z) * 6;
+    let ew_count = if emit_ew_walls != 0 { 2 * segs_z } else { 0 };
+    let max_verts = (2 * segs_x + ew_count) * 6;
     let pos = unsafe { std::slice::from_raw_parts_mut(out_pos_ptr, max_verts * 3) };
     let norm = unsafe { std::slice::from_raw_parts_mut(out_norm_ptr, max_verts * 3) };
     let depth_attr = unsafe { std::slice::from_raw_parts_mut(out_depth_ptr, max_verts) };
@@ -627,11 +685,49 @@ pub extern "C" fn build_water_walls(
 
         emit_water_wall(segs_x, (u0, v1), (u1, v1), 0.0, 1.0);
         emit_water_wall(segs_x, (u1, v0), (u0, v0), 0.0, -1.0);
-        emit_water_wall(segs_z, (u1, v1), (u1, v0), 1.0, 0.0);
-        emit_water_wall(segs_z, (u0, v0), (u0, v1), -1.0, 0.0);
+        if emit_ew_walls != 0 {
+            emit_water_wall(segs_z, (u1, v1), (u1, v0), 1.0, 0.0);
+            emit_water_wall(segs_z, (u0, v0), (u0, v1), -1.0, 0.0);
+        }
 
         vi
     })
+}
+
+/// Generates vertical translucent ocean "aquarium glass" side-walls along the 4 edges
+/// wherever terrain elevation is below `sea_level_m`.
+#[no_mangle]
+pub extern "C" fn build_water_walls(
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+    segs_x: usize,
+    segs_z: usize,
+    height_scale: f32,
+    sea_level_m: f32,
+    plane_w: f32,
+    plane_d: f32,
+    out_pos_ptr: *mut f32,
+    out_norm_ptr: *mut f32,
+    out_depth_ptr: *mut f32,
+) -> usize {
+    build_water_walls_ex(
+        u0,
+        u1,
+        v0,
+        v1,
+        segs_x,
+        segs_z,
+        height_scale,
+        sea_level_m,
+        plane_w,
+        plane_d,
+        1,
+        out_pos_ptr,
+        out_norm_ptr,
+        out_depth_ptr,
+    )
 }
 
 /// Decodes a stitched Web Mercator Terrarium RGBA buffer and reprojects it into an
@@ -777,6 +873,176 @@ pub extern "C" fn build_detail_patch(
     vcount
 }
 
+/// Decodes a single 24-bit Terrarium RGBA tile (tile_px x tile_px) into float32 meters,
+/// clamped to Earth's physical elevation bounds `[-10994, 8849]`.
+#[no_mangle]
+pub extern "C" fn decode_terrarium_tile(
+    rgba_ptr: *const u8,
+    tile_px: usize,
+    out_elev_ptr: *mut f32,
+) {
+    let count = tile_px * tile_px;
+    let rgba = unsafe { std::slice::from_raw_parts(rgba_ptr, count * 4) };
+    let out = unsafe { std::slice::from_raw_parts_mut(out_elev_ptr, count) };
+    for i in 0..count {
+        let base = i * 4;
+        out[i] = decode_terrarium_rgb(rgba[base], rgba[base + 1], rgba[base + 2])
+            .clamp(-10994.0, 8849.0);
+    }
+}
+
+/// Builds a height-scale-independent per-tile mesh with 4-edge micro-skirt lip vertices
+/// from a decoded float32 meter tile grid (`tile_px x tile_px`).
+/// Vertex count written = `(mesh_res + 1)^2 + 4 * (mesh_res + 1)`.
+/// Stores canonical `aGeoUv`, Mercator `patchUv`, `aElevM` (meters), world gradient
+/// `aGradXZ` (`dh/dx_world, dh/dz_world` in meters per world unit), and `aSkirt` (`0.0` or `1.0`).
+#[no_mangle]
+pub extern "C" fn build_tile_mesh_from_elev(
+    elev_ptr: *const f32,
+    tile_px: usize,
+    z: u32,
+    tx: u32,
+    ty: u32,
+    mesh_res: usize,
+    plane_w: f32,
+    plane_d: f32,
+    out_geo_uv_ptr: *mut f32,
+    out_patch_uv_ptr: *mut f32,
+    out_elev_ptr: *mut f32,
+    out_grad_ptr: *mut f32,
+    out_skirt_ptr: *mut f32,
+) -> usize {
+    let cols = mesh_res + 1;
+    let rows = mesh_res + 1;
+    let surface_verts = cols * rows;
+    let total_verts = surface_verts + 4 * cols;
+
+    let elev = unsafe { std::slice::from_raw_parts(elev_ptr, tile_px * tile_px) };
+    let out_geo_uv = unsafe { std::slice::from_raw_parts_mut(out_geo_uv_ptr, total_verts * 2) };
+    let out_patch_uv = unsafe { std::slice::from_raw_parts_mut(out_patch_uv_ptr, total_verts * 2) };
+    let out_elev = unsafe { std::slice::from_raw_parts_mut(out_elev_ptr, total_verts) };
+    let out_grad = unsafe { std::slice::from_raw_parts_mut(out_grad_ptr, total_verts * 2) };
+    let out_skirt = unsafe { std::slice::from_raw_parts_mut(out_skirt_ptr, total_verts) };
+
+    let n_tiles = (1u32 << z) as f64;
+    let tx_f = tx as f64;
+    let ty_f = ty as f64;
+    let max_merc_lat = (std::f64::consts::PI.sinh().atan()).to_degrees();
+
+    let merc_y_to_lat = |my: f64| -> f64 {
+        let n = std::f64::consts::PI * (1.0 - 2.0 * my);
+        n.sinh().atan().to_degrees()
+    };
+
+    let lat_north = merc_y_to_lat(ty_f / n_tiles).clamp(-max_merc_lat, max_merc_lat);
+    let lat_south = merc_y_to_lat((ty_f + 1.0) / n_tiles).clamp(-max_merc_lat, max_merc_lat);
+    let v_north = (90.0 - lat_north) / 180.0;
+    let v_south = (90.0 - lat_south) / 180.0;
+
+    let sample_tile = |px: f64, py: f64| -> f32 {
+        let fx = px.clamp(0.0, (tile_px - 1) as f64);
+        let fy = py.clamp(0.0, (tile_px - 1) as f64);
+        let x0 = fx.floor() as usize;
+        let y0 = fy.floor() as usize;
+        let x1 = (x0 + 1).min(tile_px - 1);
+        let y1 = (y0 + 1).min(tile_px - 1);
+        let txf = (fx - x0 as f64) as f32;
+        let tyf = (fy - y0 as f64) as f32;
+
+        let c00 = elev[y0 * tile_px + x0];
+        let c10 = elev[y0 * tile_px + x1];
+        let c01 = elev[y1 * tile_px + x0];
+        let c11 = elev[y1 * tile_px + x1];
+        let a = c00 + (c10 - c00) * txf;
+        let b = c01 + (c11 - c01) * txf;
+        (a + (b - a) * tyf).clamp(-10994.0, 8849.0)
+    };
+
+    let inv_res = 1.0 / (mesh_res as f64);
+    for rz in 0..rows {
+        let tz = (rz as f64) * inv_res;
+        let v = v_north + (v_south - v_north) * tz;
+        let lat_deg = (90.0 - 180.0 * v).clamp(-max_merc_lat + 1e-6, max_merc_lat - 1e-6);
+        let lat_rad = lat_deg.to_radians();
+        let merc_y =
+            (1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / std::f64::consts::PI) * 0.5;
+        let merc_frac = (merc_y * n_tiles - ty_f).clamp(0.0, 1.0);
+        let py = merc_frac * (tile_px as f64) - 0.5;
+
+        for rx in 0..cols {
+            let tx_frac = (rx as f64) * inv_res;
+            let u = (tx_f + tx_frac) / n_tiles;
+            let px = tx_frac * (tile_px as f64) - 0.5;
+
+            let idx = rz * cols + rx;
+            out_geo_uv[idx * 2] = u as f32;
+            out_geo_uv[idx * 2 + 1] = v as f32;
+            out_patch_uv[idx * 2] = tx_frac as f32;
+            out_patch_uv[idx * 2 + 1] = (1.0 - merc_frac) as f32;
+            out_elev[idx] = sample_tile(px, py);
+            out_skirt[idx] = 0.0;
+        }
+    }
+
+    // Central-difference world-space gradients (meters per world unit)
+    for rz in 0..rows {
+        let rm = rz.saturating_sub(1);
+        let rp = (rz + 1).min(rows - 1);
+        for rx in 0..cols {
+            let cm = rx.saturating_sub(1);
+            let cp = (rx + 1).min(cols - 1);
+
+            let il = rz * cols + cm;
+            let ir = rz * cols + cp;
+            let iu = rm * cols + rx;
+            let id = rp * cols + rx;
+
+            let dx_world = ((out_geo_uv[ir * 2] - out_geo_uv[il * 2]) * plane_w).max(1e-6);
+            let dz_world = ((out_geo_uv[id * 2 + 1] - out_geo_uv[iu * 2 + 1]) * plane_d).max(1e-6);
+
+            let idx = rz * cols + rx;
+            out_grad[idx * 2] = (out_elev[ir] - out_elev[il]) / dx_world;
+            out_grad[idx * 2 + 1] = (out_elev[id] - out_elev[iu]) / dz_world;
+        }
+    }
+
+    // Append 4-edge micro-skirt vertices (top, bottom, left, right)
+    let mut sv = surface_verts;
+    let copy_skirt = |src: usize, dst: usize, g_uv: &mut [f32], p_uv: &mut [f32], el: &mut [f32], gr: &mut [f32], sk: &mut [f32]| {
+        g_uv[dst * 2] = g_uv[src * 2];
+        g_uv[dst * 2 + 1] = g_uv[src * 2 + 1];
+        p_uv[dst * 2] = p_uv[src * 2];
+        p_uv[dst * 2 + 1] = p_uv[src * 2 + 1];
+        el[dst] = el[src];
+        gr[dst * 2] = gr[src * 2];
+        gr[dst * 2 + 1] = gr[src * 2 + 1];
+        sk[dst] = 1.0;
+    };
+
+    // North edge (rz = 0)
+    for rx in 0..cols {
+        copy_skirt(rx, sv, out_geo_uv, out_patch_uv, out_elev, out_grad, out_skirt);
+        sv += 1;
+    }
+    // South edge (rz = mesh_res)
+    for rx in 0..cols {
+        copy_skirt(mesh_res * cols + rx, sv, out_geo_uv, out_patch_uv, out_elev, out_grad, out_skirt);
+        sv += 1;
+    }
+    // West edge (rx = 0)
+    for rz in 0..rows {
+        copy_skirt(rz * cols, sv, out_geo_uv, out_patch_uv, out_elev, out_grad, out_skirt);
+        sv += 1;
+    }
+    // East edge (rx = mesh_res)
+    for rz in 0..rows {
+        copy_skirt(rz * cols + mesh_res, sv, out_geo_uv, out_patch_uv, out_elev, out_grad, out_skirt);
+        sv += 1;
+    }
+
+    sv
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -813,6 +1079,23 @@ mod tests {
     }
 
     #[test]
+    fn test_fold_uv_spherical_continuation() {
+        let (u1, v1) = fold_uv(1.25, 0.4);
+        assert!((u1 - 0.25).abs() < 1e-5 && (v1 - 0.4).abs() < 1e-5);
+
+        let (u2, v2) = fold_uv(-0.2, 0.5);
+        assert!((u2 - 0.8).abs() < 1e-5 && (v2 - 0.5).abs() < 1e-5);
+
+        // Crossing North Pole (v = -0.15) reflects to v = 0.15 and shifts u by +0.5
+        let (u3, v3) = fold_uv(0.2, -0.15);
+        assert!((u3 - 0.7).abs() < 1e-5 && (v3 - 0.15).abs() < 1e-5);
+
+        // Crossing South Pole (v = 1.15) reflects to v = 0.85 and shifts u by +0.5
+        let (u4, v4) = fold_uv(0.8, 1.15);
+        assert!((u4 - 0.3).abs() < 1e-5 && (v4 - 0.85).abs() < 1e-5);
+    }
+
+    #[test]
     fn test_dem_sampling_skirts_water_walls_and_envelope() {
         // 8x4 synthetic grid: west half = -5000m ocean, east half = +4000m mountain
         let w = 8usize;
@@ -832,6 +1115,9 @@ mod tests {
         assert!((sample_elevation_uv(0.15, 0.5) - (-5000.0)).abs() < 1.0);
         assert!((sample_elevation_uv(0.85, 0.5) - 4000.0).abs() < 1.0);
         assert!((sample_elevation_uv(1.15, 0.5) - (-5000.0)).abs() < 1.0);
+
+        // Polar reflection sampling across v < 0 flips longitude by 0.5
+        assert!((sample_elevation_uv(0.15, -0.5) - 4000.0).abs() < 1.0);
 
         // Band envelope
         let mut max_e = [0.0f32; 8];
@@ -854,6 +1140,13 @@ mod tests {
         );
         assert_eq!(written, max_v);
 
+        // Ribbon cutaway without East/West end caps or bottom plate -> exact 2 * segs_x * 6 verts
+        let rib_written = build_crust_skirts_ex(
+            -1.0, 2.0, 0.0, 1.0, segs_x, segs_z, 0.001, -12000.0, 360.0, 180.0, 0, 0,
+            pos.as_mut_ptr(), norm.as_mut_ptr(), elev.as_mut_ptr(),
+        );
+        assert_eq!(rib_written, 2 * segs_x * 6);
+
         // Full slab contains ocean -> emits positive water wall vertices
         let wmax_v = (2 * segs_x + 2 * segs_z) * 6;
         let mut wpos = vec![0.0f32; wmax_v * 3];
@@ -871,5 +1164,49 @@ mod tests {
             wpos.as_mut_ptr(), wnorm.as_mut_ptr(), wdepth.as_mut_ptr(),
         );
         assert_eq!(w_dry, 0);
+    }
+
+    #[test]
+    fn test_decode_and_build_tile_mesh() {
+        let tile_px = 16usize;
+        let mut rgba = Vec::with_capacity(tile_px * tile_px * 4);
+        for _y in 0..tile_px {
+            for x in 0..tile_px {
+                rgba.extend_from_slice(&encode_terrarium(1000.0 + (x as f32) * 100.0));
+            }
+        }
+        let mut elev = vec![0.0f32; tile_px * tile_px];
+        decode_terrarium_tile(rgba.as_ptr(), tile_px, elev.as_mut_ptr());
+        assert!((elev[0] - 1000.0).abs() < 0.1);
+        assert!((elev[15] - 2500.0).abs() < 0.1);
+
+        let mesh_res = 8usize;
+        let expected_verts = (mesh_res + 1) * (mesh_res + 1) + 4 * (mesh_res + 1);
+        let mut geo_uv = vec![0.0f32; expected_verts * 2];
+        let mut patch_uv = vec![0.0f32; expected_verts * 2];
+        let mut out_elev = vec![0.0f32; expected_verts];
+        let mut grads = vec![0.0f32; expected_verts * 2];
+        let mut skirts = vec![0.0f32; expected_verts];
+
+        let written = build_tile_mesh_from_elev(
+            elev.as_ptr(),
+            tile_px,
+            5,
+            24,
+            13,
+            mesh_res,
+            360.0,
+            180.0,
+            geo_uv.as_mut_ptr(),
+            patch_uv.as_mut_ptr(),
+            out_elev.as_mut_ptr(),
+            grads.as_mut_ptr(),
+            skirts.as_mut_ptr(),
+        );
+        assert_eq!(written, expected_verts);
+        assert_eq!(skirts[0], 0.0);
+        assert_eq!(skirts[expected_verts - 1], 1.0);
+        // Gradient along +X should be strictly positive because elevation rises with x
+        assert!(grads[2 * (mesh_res / 2)] > 0.0);
     }
 }

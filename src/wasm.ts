@@ -30,6 +30,23 @@ export interface WasmExports {
     outMinPtr: number,
     outStatsPtr: number
   ): void;
+  build_crust_skirts_ex(
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    segsX: number,
+    segsZ: number,
+    heightScale: number,
+    baseElevM: number,
+    planeW: number,
+    planeD: number,
+    emitEwWalls: number,
+    emitBottom: number,
+    outPosPtr: number,
+    outNormPtr: number,
+    outElevPtr: number
+  ): number;
   build_crust_skirts(
     u0: number,
     u1: number,
@@ -44,6 +61,22 @@ export interface WasmExports {
     outPosPtr: number,
     outNormPtr: number,
     outElevPtr: number
+  ): number;
+  build_water_walls_ex(
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    segsX: number,
+    segsZ: number,
+    heightScale: number,
+    seaLevelM: number,
+    planeW: number,
+    planeD: number,
+    emitEwWalls: number,
+    outPosPtr: number,
+    outNormPtr: number,
+    outDepthPtr: number
   ): number;
   build_water_walls(
     u0: number,
@@ -83,6 +116,22 @@ export interface WasmExports {
     outUvPtr: number,
     outElevPtr: number
   ): number;
+  decode_terrarium_tile(rgbaPtr: number, tilePx: number, outElevPtr: number): void;
+  build_tile_mesh_from_elev(
+    elevPtr: number,
+    tilePx: number,
+    z: number,
+    tx: number,
+    ty: number,
+    meshRes: number,
+    planeW: number,
+    planeD: number,
+    outGeoUvPtr: number,
+    outPatchUvPtr: number,
+    outElevPtr: number,
+    outGradPtr: number,
+    outSkirtPtr: number
+  ): number;
 }
 
 export type WasmSource = string | URL | Response | ArrayBuffer | ArrayBufferView;
@@ -116,6 +165,15 @@ export interface DetailPatchBuffers {
   normals: Float32Array;
   uvs: Float32Array;
   elevations: Float32Array;
+  vertexCount: number;
+}
+
+export interface TileMeshBuffers {
+  geoUvs: Float32Array;
+  patchUvs: Float32Array;
+  elevs: Float32Array;
+  grads: Float32Array;
+  skirts: Float32Array;
   vertexCount: number;
 }
 
@@ -317,7 +375,7 @@ export class TerrainEngine {
     }
   }
 
-  buildCrustSkirts(
+  buildCrustSkirtsEx(
     u0: number,
     u1: number,
     v0: number,
@@ -327,9 +385,13 @@ export class TerrainEngine {
     heightScale: number,
     baseElevM: number,
     planeW: number,
-    planeD: number
+    planeD: number,
+    emitEwWalls: boolean,
+    emitBottom: boolean
   ): GeometryBuffers {
-    const maxVerts = (2 * segsX + 2 * segsZ + 1) * 6;
+    const ewCount = emitEwWalls ? 2 * segsZ : 0;
+    const botCount = emitBottom ? 1 : 0;
+    const maxVerts = (2 * segsX + ewCount + botCount) * 6;
     const posBytes = maxVerts * 12;
     const normBytes = maxVerts * 12;
     const elevBytes = maxVerts * 4;
@@ -338,7 +400,7 @@ export class TerrainEngine {
     const normPtr = this.exports.wasm_alloc(normBytes);
     const elevPtr = this.exports.wasm_alloc(elevBytes);
     try {
-      const count = this.exports.build_crust_skirts(
+      const count = this.exports.build_crust_skirts_ex(
         u0,
         u1,
         v0,
@@ -349,6 +411,8 @@ export class TerrainEngine {
         baseElevM,
         planeW,
         planeD,
+        emitEwWalls ? 1 : 0,
+        emitBottom ? 1 : 0,
         posPtr,
         normPtr,
         elevPtr
@@ -366,7 +430,35 @@ export class TerrainEngine {
     }
   }
 
-  buildWaterWalls(
+  buildCrustSkirts(
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    segsX: number,
+    segsZ: number,
+    heightScale: number,
+    baseElevM: number,
+    planeW: number,
+    planeD: number
+  ): GeometryBuffers {
+    return this.buildCrustSkirtsEx(
+      u0,
+      u1,
+      v0,
+      v1,
+      segsX,
+      segsZ,
+      heightScale,
+      baseElevM,
+      planeW,
+      planeD,
+      true,
+      true
+    );
+  }
+
+  buildWaterWallsEx(
     u0: number,
     u1: number,
     v0: number,
@@ -376,9 +468,11 @@ export class TerrainEngine {
     heightScale: number,
     seaLevelM: number,
     planeW: number,
-    planeD: number
+    planeD: number,
+    emitEwWalls: boolean
   ): GeometryBuffers {
-    const maxVerts = (2 * segsX + 2 * segsZ) * 6;
+    const ewCount = emitEwWalls ? 2 * segsZ : 0;
+    const maxVerts = (2 * segsX + ewCount) * 6;
     const posBytes = maxVerts * 12;
     const normBytes = maxVerts * 12;
     const depthBytes = maxVerts * 4;
@@ -387,7 +481,7 @@ export class TerrainEngine {
     const normPtr = this.exports.wasm_alloc(normBytes);
     const depthPtr = this.exports.wasm_alloc(depthBytes);
     try {
-      const count = this.exports.build_water_walls(
+      const count = this.exports.build_water_walls_ex(
         u0,
         u1,
         v0,
@@ -398,6 +492,7 @@ export class TerrainEngine {
         seaLevelM,
         planeW,
         planeD,
+        emitEwWalls ? 1 : 0,
         posPtr,
         normPtr,
         depthPtr
@@ -413,6 +508,33 @@ export class TerrainEngine {
       this.exports.wasm_dealloc(normPtr, normBytes);
       this.exports.wasm_dealloc(depthPtr, depthBytes);
     }
+  }
+
+  buildWaterWalls(
+    u0: number,
+    u1: number,
+    v0: number,
+    v1: number,
+    segsX: number,
+    segsZ: number,
+    heightScale: number,
+    seaLevelM: number,
+    planeW: number,
+    planeD: number
+  ): GeometryBuffers {
+    return this.buildWaterWallsEx(
+      u0,
+      u1,
+      v0,
+      v1,
+      segsX,
+      segsZ,
+      heightScale,
+      seaLevelM,
+      planeW,
+      planeD,
+      true
+    );
   }
 
   buildDetailPatch(
@@ -485,6 +607,95 @@ export class TerrainEngine {
       this.exports.wasm_dealloc(normPtr, normBytes);
       this.exports.wasm_dealloc(uvPtr, uvBytes);
       this.exports.wasm_dealloc(elevPtr, elevBytes);
+    }
+  }
+
+  /** Decodes a single Terrarium RGBA tile (`tilePx x tilePx`) into clamped float32 meters. */
+  decodeTerrariumTile(tilePx: number, rgba: Uint8ClampedArray | Uint8Array): Float32Array {
+    const count = tilePx * tilePx;
+    const rgbaBytes = count * 4;
+    const elevBytes = count * 4;
+    const rgbaPtr = this.exports.wasm_alloc(rgbaBytes);
+    const elevPtr = this.exports.wasm_alloc(elevBytes);
+    if (!rgbaPtr || !elevPtr) {
+      if (rgbaPtr) this.exports.wasm_dealloc(rgbaPtr, rgbaBytes);
+      if (elevPtr) this.exports.wasm_dealloc(elevPtr, elevBytes);
+      throw new Error("WASM alloc failed for decodeTerrariumTile");
+    }
+    try {
+      new Uint8Array(this.exports.memory.buffer, rgbaPtr, rgbaBytes).set(rgba.subarray(0, rgbaBytes));
+      this.exports.decode_terrarium_tile(rgbaPtr, tilePx, elevPtr);
+      return new Float32Array(new Float32Array(this.exports.memory.buffer, elevPtr, count));
+    } finally {
+      this.exports.wasm_dealloc(rgbaPtr, rgbaBytes);
+      this.exports.wasm_dealloc(elevPtr, elevBytes);
+    }
+  }
+
+  /**
+   * Builds a height-scale-independent per-tile mesh (surface grid + 4-edge micro-skirt lip)
+   * from a decoded float32 meter elevation grid (`tilePx x tilePx`).
+   */
+  buildTileMeshFromElev(
+    elev: Float32Array,
+    tilePx: number,
+    z: number,
+    tx: number,
+    ty: number,
+    meshRes: number,
+    planeW = 360,
+    planeD = 180
+  ): TileMeshBuffers {
+    const cols = meshRes + 1;
+    const totalVerts = cols * cols + 4 * cols;
+    const elevInBytes = tilePx * tilePx * 4;
+    const geoUvBytes = totalVerts * 8;
+    const patchUvBytes = totalVerts * 8;
+    const elevOutBytes = totalVerts * 4;
+    const gradBytes = totalVerts * 8;
+    const skirtBytes = totalVerts * 4;
+
+    const elevInPtr = this.exports.wasm_alloc(elevInBytes);
+    const geoUvPtr = this.exports.wasm_alloc(geoUvBytes);
+    const patchUvPtr = this.exports.wasm_alloc(patchUvBytes);
+    const elevOutPtr = this.exports.wasm_alloc(elevOutBytes);
+    const gradPtr = this.exports.wasm_alloc(gradBytes);
+    const skirtPtr = this.exports.wasm_alloc(skirtBytes);
+
+    try {
+      new Float32Array(this.exports.memory.buffer, elevInPtr, tilePx * tilePx).set(
+        elev.subarray(0, tilePx * tilePx)
+      );
+      const count = this.exports.build_tile_mesh_from_elev(
+        elevInPtr,
+        tilePx,
+        z,
+        tx,
+        ty,
+        meshRes,
+        planeW,
+        planeD,
+        geoUvPtr,
+        patchUvPtr,
+        elevOutPtr,
+        gradPtr,
+        skirtPtr
+      );
+      return {
+        geoUvs: new Float32Array(new Float32Array(this.exports.memory.buffer, geoUvPtr, count * 2)),
+        patchUvs: new Float32Array(new Float32Array(this.exports.memory.buffer, patchUvPtr, count * 2)),
+        elevs: new Float32Array(new Float32Array(this.exports.memory.buffer, elevOutPtr, count)),
+        grads: new Float32Array(new Float32Array(this.exports.memory.buffer, gradPtr, count * 2)),
+        skirts: new Float32Array(new Float32Array(this.exports.memory.buffer, skirtPtr, count)),
+        vertexCount: count,
+      };
+    } finally {
+      this.exports.wasm_dealloc(elevInPtr, elevInBytes);
+      this.exports.wasm_dealloc(geoUvPtr, geoUvBytes);
+      this.exports.wasm_dealloc(patchUvPtr, patchUvBytes);
+      this.exports.wasm_dealloc(elevOutPtr, elevOutBytes);
+      this.exports.wasm_dealloc(gradPtr, gradBytes);
+      this.exports.wasm_dealloc(skirtPtr, skirtBytes);
     }
   }
 }
