@@ -29,8 +29,8 @@ Live interactive showcase: **[omshankar.app/projects/earth-topography/](https://
 # Once published on npm:
 npm install terraslab three
 
-# Or install the prebuilt v0.1.0 release tarball directly (zero Rust or build scripts required):
-npm install https://github.com/OmShiv/terraslab/releases/download/v0.1.0/terraslab-0.1.0.tgz three
+# Or install the prebuilt v0.1.0 release directly from GitHub (zero Rust or build scripts required):
+npm install https://github.com/OmShiv/terraslab/archive/refs/tags/v0.1.0.tar.gz three
 ```
 
 > `three` is an optional peer dependency—if you only import `terraslab/wasm` or `terraslab/profile`, no WebGL library is required.
