@@ -1,0 +1,84 @@
+{
+  "name": "terraslab",
+  "version": "0.1.0",
+  "description": "Rust WebAssembly + WebGL2 engine for 3D planetary and regional topography slabs, bathymetry, translucent ocean cutaway volumes, and cross-section elevation profiles.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Om Shankar",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OmShiv/terraslab.git"
+  },
+  "homepage": "https://omshankar.app/projects/earth-topography/",
+  "keywords": [
+    "topography",
+    "bathymetry",
+    "terrain",
+    "dem",
+    "terrarium",
+    "webassembly",
+    "wasm",
+    "rust",
+    "threejs",
+    "webgl2",
+    "elevation",
+    "cross-section",
+    "gis"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./wasm": {
+      "types": "./dist/wasm.d.ts",
+      "import": "./dist/wasm.js"
+    },
+    "./three": {
+      "types": "./dist/three.d.ts",
+      "import": "./dist/three.js"
+    },
+    "./shaders": {
+      "types": "./dist/shaders.d.ts",
+      "import": "./dist/shaders.js"
+    },
+    "./profile": {
+      "types": "./dist/profile.d.ts",
+      "import": "./dist/profile.js"
+    },
+    "./terraslab.wasm": "./dist/terraslab.wasm"
+  },
+  "files": [
+    "dist",
+    "wasm/terraslab.wasm",
+    "scripts/bake_earth_data.py",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build:wasm": "cargo build --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --release && cp wasm/target/wasm32-unknown-unknown/release/terraslab_wasm.wasm wasm/terraslab.wasm",
+    "build:ts": "tsc -p tsconfig.build.json && cp wasm/terraslab.wasm dist/terraslab.wasm",
+    "build": "npm run build:wasm && npm run build:ts",
+    "prepare": "npm run build:ts",
+    "test:rust": "cargo test --manifest-path wasm/Cargo.toml",
+    "test:ts": "vitest run",
+    "test": "npm run test:rust && npm run build && npm run test:ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "three": ">=0.160.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.172.0",
+    "three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}
