@@ -14,10 +14,10 @@ Live interactive showcase: **[omshankar.app/projects/earth-topography/](https://
   - Synthesizes watertight 3D geological crustal cutaway side-walls (`buildCrustSkirts`) and vertical ocean side-walls (`buildWaterWalls`) for any lat/lon crop box.
   - Computes real-time elevation/slope queries (`sampleElevationLatLon`, `sampleSlopeDeg`), single transects (`extractProfile`), and sideways peak-to-trench envelopes (`extractBandEnvelope`).
 - **Plug-and-Play Three.js WebGL2 Renderer (`terraslab/three`)**:
-  - `ReliefSlab` — R32F Float32 manual bilinear GPU displacement (zero Terrarium contour stepping), analytical high-resolution fragment normals, satellite/hypsometric/sculpted modes, 1 km contours, physical translucent water surface + vertical glass walls, iterative WASM raycasting, and built-in `desktop` / `mobile` quality tiers.
-  - `RegionalDetailStreamer` — On-demand higher-zoom DEM + satellite imagery overlay with custom tile URL templates.
+  - `ReliefSlab` — R32F Float32 manual bilinear GPU displacement (zero Terrarium contour stepping), optional `infiniteScroll` 3×3 wrap pool with mirror polar folding and `setInfiniteRibbonCutaway`, `updateBaseAssets` lazy upgrades, analytical high-resolution fragment normals, satellite/hypsometric/sculpted modes, 1 km contours, physical translucent water surface + vertical glass walls, iterative WASM raycasting, and built-in `desktop` / `mobile` quality tiers.
+  - `TiledDetailStreamer` — Progressive per-tile WebGL2 elevation + satellite streamer with LRU GPU mesh cache, micro-skirts, ancestor fallback, infinite-scroll placement, and live elevation sampling (alongside `RegionalDetailStreamer`).
 - **Standalone 2D Cross-Section Widget (`terraslab/profile`)**:
-  - `ElevationProfileCanvas` — High-DPI canvas plotting tallest summits, translucent ocean fill, and deepest seabed trenches with automatic compact mobile layout.
+  - `ElevationProfileCanvas` — High-DPI canvas plotting tallest summits, translucent ocean fill, and deepest seabed trenches with automatic compact mobile layout and non-overlapping header truncation.
 - **Open-Data Texture Baker (`scripts/bake_earth_data.py`)**:
   - Reproducibly builds aligned desktop (`4K`/`2K`) and mobile (`2K`/`1K`) Equirectangular DEM & imagery packs from AWS Open Data Mapzen Terrarium (ETOPO1 Bedrock + SRTM) and NASA GIBS Blue Marble.
 
@@ -29,8 +29,8 @@ Live interactive showcase: **[omshankar.app/projects/earth-topography/](https://
 # Once published on npm:
 npm install terraslab three
 
-# Or install the prebuilt v0.1.0 release directly from GitHub (zero Rust or build scripts required):
-npm install https://github.com/OmShiv/terraslab/archive/refs/tags/v0.1.0.tar.gz three
+# Or install the prebuilt v0.2.1 release directly from GitHub (zero Rust or build scripts required):
+npm install https://github.com/OmShiv/terraslab/archive/refs/tags/v0.2.1.tar.gz three
 ```
 
 > `three` is an optional peer dependency—if you only import `terraslab/wasm` or `terraslab/profile`, no WebGL library is required.
@@ -45,7 +45,7 @@ import { TerrainEngine } from "terraslab/wasm";
 import { ReliefSlab } from "terraslab/three";
 import { ElevationProfileCanvas } from "terraslab/profile";
 
-// 1. Load the 40 KB Rust WASM kernel (auto-resolves bundled terraslab.wasm)
+// 1. Load the Rust WASM kernel (auto-resolves bundled terraslab.wasm)
 const engine = await TerrainEngine.load();
 
 // 2. Decode a Terrarium (or Mapbox Terrain-RGB) RGBA buffer into float32 meters
@@ -61,6 +61,7 @@ const slab = new ReliefSlab({
   exaggeration: 48,
   waterEnabled: true,
   waterOpacity: 0.74,
+  infiniteScroll: true,
 });
 scene.add(slab.group);
 
@@ -80,8 +81,8 @@ See [examples/minimal/main.ts](./examples/minimal/main.ts) for a full animation 
 
 | Subpath | Contents | Dependencies |
 |---|---|---|
-| `terraslab/wasm` | `TerrainEngine`, DEM decoders, Mercator reprojector, skirt/water builders, profile & envelope extractors | Zero |
-| `terraslab/three` | `ReliefSlab`, `RegionalDetailStreamer`, raycasting & lifecycle helpers | `three` (peer) |
+| `terraslab/wasm` | `TerrainEngine`, DEM decoders, Mercator reprojector, skirt/water builders, per-tile mesh builder, profile & envelope extractors | Zero |
+| `terraslab/three` | `ReliefSlab`, `TiledDetailStreamer`, `RegionalDetailStreamer`, raycasting & lifecycle helpers | `three` (peer) |
 | `terraslab/shaders` | Raw WebGL2 GLSL3 vertex/fragment shader strings for custom materials | Zero |
 | `terraslab/profile` | `ElevationProfileCanvas` responsive 2D cross-section chart | Zero |
 | `terraslab/terraslab.wasm` | Prebuilt optimized `wasm32-unknown-unknown` binary | — |

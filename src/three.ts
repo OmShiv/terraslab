@@ -81,13 +81,11 @@ function fract(x: number): number {
   return x - Math.floor(x);
 }
 
-/** Folds unwrapped UV coordinates across antimeridian and polar great-circle reflection. */
+/** Folds unwrapped UV coordinates across antimeridian and mirror polar reflection. */
 export function foldGeoUV(u: number, v: number): [number, number] {
   const p = v - 2 * Math.floor(v * 0.5);
-  if (p <= 1) {
-    return [fract(u), Math.max(0, Math.min(1, p))];
-  }
-  return [fract(u + 0.5), Math.max(0, Math.min(1, 2 - p))];
+  const fv = p <= 1 ? p : 2 - p;
+  return [fract(u), Math.max(0, Math.min(1, fv))];
 }
 
 function configureBaseWrap(tex: THREE.Texture | null | undefined): THREE.Texture | null {
@@ -1220,16 +1218,9 @@ export class TiledDetailStreamer {
   ): { wrapX: number; wrapY: number } {
     const n = 1 << z;
     const uCenter = (tx + 0.5) / n;
-    if (!polarFlip) {
-      return {
-        wrapX: Math.round(rawU - uCenter),
-        wrapY: bandZ,
-      };
-    }
-    const k = Math.round(rawU - (uCenter + 0.5));
     return {
-      wrapX: k + 0.5,
-      wrapY: bandZ + 1,
+      wrapX: Math.round(rawU - uCenter),
+      wrapY: polarFlip ? bandZ + 1 : bandZ,
     };
   }
 

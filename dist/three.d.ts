@@ -51,7 +51,7 @@ export interface DetailStreamerOptions {
     debounceMs?: number;
     idleLabel?: string;
 }
-/** Folds unwrapped UV coordinates across antimeridian and polar great-circle reflection. */
+/** Folds unwrapped UV coordinates across antimeridian and mirror polar reflection. */
 export declare function foldGeoUV(u: number, v: number): [number, number];
 /**
  * Plug-and-play Three.js / WebGL2 3D relief & bathymetry slab with GPU R32F DEM

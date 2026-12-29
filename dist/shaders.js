@@ -6,10 +6,8 @@ uniform vec2 uDemSize;
 
 vec2 foldGeoUV(vec2 rawUv) {
   float p = rawUv.y - 2.0 * floor(rawUv.y * 0.5);
-  if (p <= 1.0) {
-    return vec2(fract(rawUv.x), clamp(p, 0.0, 1.0));
-  }
-  return vec2(fract(rawUv.x + 0.5), clamp(2.0 - p, 0.0, 1.0));
+  float fv = p <= 1.0 ? p : (2.0 - p);
+  return vec2(fract(rawUv.x), clamp(fv, 0.0, 1.0));
 }
 
 float sampleDemMeters(vec2 uv) {

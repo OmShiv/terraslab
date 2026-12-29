@@ -111,8 +111,8 @@ describe("terraslab WASM TerrainEngine", () => {
     }
     engine.ingestFloat32Meters(w, h, meters);
 
-    // Crossing North Pole reflects latitude and shifts longitude by +0.5
-    expect(engine.sampleElevationUV(0.15, -0.5)).toBeCloseTo(3500, 1);
+    // Crossing North Pole mirrors latitude without shifting longitude
+    expect(engine.sampleElevationUV(0.15, -0.5)).toBeCloseTo(-4500, 1);
 
     const ribbonCrust = engine.buildCrustSkirtsEx(-1, 2, 0, 1, 12, 4, 0.001, -12000, 360, 180, false, false);
     expect(ribbonCrust.vertexCount).toBe(2 * 12 * 6);

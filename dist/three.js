@@ -8,13 +8,11 @@ const SHADING_TO_INT = {
 function fract(x) {
     return x - Math.floor(x);
 }
-/** Folds unwrapped UV coordinates across antimeridian and polar great-circle reflection. */
+/** Folds unwrapped UV coordinates across antimeridian and mirror polar reflection. */
 export function foldGeoUV(u, v) {
     const p = v - 2 * Math.floor(v * 0.5);
-    if (p <= 1) {
-        return [fract(u), Math.max(0, Math.min(1, p))];
-    }
-    return [fract(u + 0.5), Math.max(0, Math.min(1, 2 - p))];
+    const fv = p <= 1 ? p : 2 - p;
+    return [fract(u), Math.max(0, Math.min(1, fv))];
 }
 function configureBaseWrap(tex) {
     if (!tex)
@@ -924,16 +922,9 @@ export class TiledDetailStreamer {
     computeTilePlacement(z, tx, rawU, bandZ, polarFlip) {
         const n = 1 << z;
         const uCenter = (tx + 0.5) / n;
-        if (!polarFlip) {
-            return {
-                wrapX: Math.round(rawU - uCenter),
-                wrapY: bandZ,
-            };
-        }
-        const k = Math.round(rawU - (uCenter + 0.5));
         return {
-            wrapX: k + 0.5,
-            wrapY: bandZ + 1,
+            wrapX: Math.round(rawU - uCenter),
+            wrapY: polarFlip ? bandZ + 1 : bandZ,
         };
     }
     scheduleUpdate(targetWorldX, targetWorldZ, cameraDist, _heightScale, cropBounds, infiniteScroll = true, activeRibbon = false) {

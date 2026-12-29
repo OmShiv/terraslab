@@ -187,19 +187,28 @@ export class ElevationProfileCanvas {
         ctx.beginPath();
         ctx.arc(minX, minY, 3.2, 0, Math.PI * 2);
         ctx.fill();
-        ctx.textAlign = "left";
         ctx.textBaseline = "top";
-        ctx.fillStyle = "rgba(226, 232, 240, 0.88)";
-        ctx.font = `600 ${compact ? 9.5 : 10.5}px ${this.theme.fontUi}`;
-        ctx.fillText(compact ? "Peak / Trench" : this.lastSpec.label, padL, 2);
-        ctx.textAlign = "right";
-        ctx.font = `${compact ? 9.5 : 10}px ${this.theme.fontMono}`;
         const reliefM = Math.round(this.lastStats.maxM - this.lastStats.minM);
-        ctx.fillStyle = "rgba(203, 213, 225, 0.9)";
         const rightSummary = compact
             ? `${formatElev(this.lastStats.maxM)} / ${formatElev(this.lastStats.minM)} (${(reliefM / 1000).toFixed(1)}km)`
             : `Peak ${formatElev(this.lastStats.maxM)}  ·  Trench ${formatElev(this.lastStats.minM)}  ·  Total Relief ${reliefM.toLocaleString("en-US")} m`;
+        ctx.textAlign = "right";
+        ctx.font = `${compact ? 9.5 : 10}px ${this.theme.fontMono}`;
+        const rightW = ctx.measureText(rightSummary).width;
+        ctx.fillStyle = "rgba(203, 213, 225, 0.9)";
         ctx.fillText(rightSummary, padL + plotW, 2.5);
+        const maxLeftW = Math.max(40, plotW - rightW - 16);
+        ctx.textAlign = "left";
+        ctx.fillStyle = "rgba(226, 232, 240, 0.88)";
+        ctx.font = `600 ${compact ? 9.5 : 10.5}px ${this.theme.fontUi}`;
+        let leftLabel = compact ? "Peak / Trench" : this.lastSpec.label;
+        if (ctx.measureText(leftLabel).width > maxLeftW) {
+            while (leftLabel.length > 1 && ctx.measureText(`${leftLabel}…`).width > maxLeftW) {
+                leftLabel = leftLabel.slice(0, -1);
+            }
+            leftLabel = `${leftLabel.trimEnd()}…`;
+        }
+        ctx.fillText(leftLabel, padL, 2);
         if (this.hoverT !== null) {
             const hx = padL + this.hoverT * plotW;
             const idx = Math.min(n - 1, Math.round(this.hoverT * (n - 1)));

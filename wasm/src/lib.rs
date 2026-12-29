@@ -241,15 +241,13 @@ pub extern "C" fn get_dem_max() -> f32 {
 }
 
 /// Folds arbitrary unwrapped `(u, v)` coordinates across both the antimeridian
-/// (periodic East-West wrap) and the poles (spherical great-circle reflection).
+/// (periodic East-West wrap) and the poles (pure mirror triangle-wave reflection in v)
+/// for watertight C0 height and texture continuation on a flat infinite plane.
 #[inline]
 pub(crate) fn fold_uv(u: f32, v: f32) -> (f32, f32) {
     let p = v - 2.0 * (v * 0.5).floor();
-    if p <= 1.0 {
-        (u.rem_euclid(1.0), p.clamp(0.0, 1.0))
-    } else {
-        ((u + 0.5).rem_euclid(1.0), (2.0 - p).clamp(0.0, 1.0))
-    }
+    let fv = if p <= 1.0 { p } else { 2.0 - p };
+    (u.rem_euclid(1.0), fv.clamp(0.0, 1.0))
 }
 
 #[inline]
@@ -1086,13 +1084,13 @@ mod tests {
         let (u2, v2) = fold_uv(-0.2, 0.5);
         assert!((u2 - 0.8).abs() < 1e-5 && (v2 - 0.5).abs() < 1e-5);
 
-        // Crossing North Pole (v = -0.15) reflects to v = 0.15 and shifts u by +0.5
+        // Crossing North Pole (v = -0.15) mirrors to v = 0.15 without shifting u
         let (u3, v3) = fold_uv(0.2, -0.15);
-        assert!((u3 - 0.7).abs() < 1e-5 && (v3 - 0.15).abs() < 1e-5);
+        assert!((u3 - 0.2).abs() < 1e-5 && (v3 - 0.15).abs() < 1e-5);
 
-        // Crossing South Pole (v = 1.15) reflects to v = 0.85 and shifts u by +0.5
+        // Crossing South Pole (v = 1.15) mirrors to v = 0.85 without shifting u
         let (u4, v4) = fold_uv(0.8, 1.15);
-        assert!((u4 - 0.3).abs() < 1e-5 && (v4 - 0.85).abs() < 1e-5);
+        assert!((u4 - 0.8).abs() < 1e-5 && (v4 - 0.85).abs() < 1e-5);
     }
 
     #[test]
@@ -1116,8 +1114,8 @@ mod tests {
         assert!((sample_elevation_uv(0.85, 0.5) - 4000.0).abs() < 1.0);
         assert!((sample_elevation_uv(1.15, 0.5) - (-5000.0)).abs() < 1.0);
 
-        // Polar reflection sampling across v < 0 flips longitude by 0.5
-        assert!((sample_elevation_uv(0.15, -0.5) - 4000.0).abs() < 1.0);
+        // Polar mirror sampling across v < 0 preserves longitude
+        assert!((sample_elevation_uv(0.15, -0.5) - (-5000.0)).abs() < 1.0);
 
         // Band envelope
         let mut max_e = [0.0f32; 8];
