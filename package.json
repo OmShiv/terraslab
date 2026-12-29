@@ -60,7 +60,7 @@
     "build:wasm": "cargo build --manifest-path wasm/Cargo.toml --target wasm32-unknown-unknown --release && cp wasm/target/wasm32-unknown-unknown/release/terraslab_wasm.wasm wasm/terraslab.wasm",
     "build:ts": "tsc -p tsconfig.build.json && cp wasm/terraslab.wasm dist/terraslab.wasm",
     "build": "npm run build:wasm && npm run build:ts",
-    "prepare": "npm run build:ts",
+    "prepack": "npm run build:ts",
     "test:rust": "cargo test --manifest-path wasm/Cargo.toml",
     "test:ts": "vitest run",
     "test": "npm run test:rust && npm run build && npm run test:ts",
